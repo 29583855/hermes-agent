@@ -235,6 +235,7 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
         try:
             runtime = resolve_runtime_provider(
                 requested=os.getenv("HERMES_INFERENCE_PROVIDER"),
+                model=model,
             )
         except Exception as exc:
             message = format_runtime_provider_error(exc)
@@ -246,6 +247,7 @@ def run_job(job: dict) -> tuple[bool, str, str, Optional[str]]:
             base_url=runtime.get("base_url"),
             provider=runtime.get("provider"),
             api_mode=runtime.get("api_mode"),
+            transport=runtime.get("transport"),
             max_iterations=max_iterations,
             reasoning_config=reasoning_config,
             prefill_messages=prefill_messages,

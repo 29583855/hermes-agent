@@ -21,6 +21,7 @@ def test_resolve_runtime_provider_codex(monkeypatch):
 
     assert resolved["provider"] == "openai-codex"
     assert resolved["api_mode"] == "codex_responses"
+    assert resolved["transport"] == "openai_responses"
     assert resolved["base_url"] == "https://chatgpt.com/backend-api/codex"
     assert resolved["api_key"] == "codex-token"
     assert resolved["requested_provider"] == "openai-codex"
@@ -42,6 +43,7 @@ def test_resolve_runtime_provider_openrouter_explicit(monkeypatch):
 
     assert resolved["provider"] == "openrouter"
     assert resolved["api_mode"] == "chat_completions"
+    assert resolved["transport"] == "openai_chat_completions"
     assert resolved["api_key"] == "test-key"
     assert resolved["base_url"] == "https://example.com/v1"
     assert resolved["source"] == "explicit"
@@ -176,9 +178,50 @@ def test_resolve_runtime_provider_nous_api(monkeypatch):
 
     assert resolved["provider"] == "nous-api"
     assert resolved["api_mode"] == "chat_completions"
+    assert resolved["transport"] == "openai_chat_completions"
     assert resolved["base_url"] == "https://inference-api.nousresearch.com/v1"
     assert resolved["api_key"] == "nous-test-key"
     assert resolved["requested_provider"] == "nous-api"
+
+
+def test_resolve_runtime_provider_opencode_go_transport(monkeypatch):
+    monkeypatch.setattr(rp, "resolve_provider", lambda *a, **k: "opencode-go")
+    monkeypatch.setattr(
+        rp,
+        "resolve_api_key_provider_credentials",
+        lambda pid: {
+            "provider": "opencode-go",
+            "api_key": "go-key",
+            "base_url": "https://opencode.ai/zen/go/v1",
+            "source": "OPENCODE_API_KEY",
+        },
+    )
+
+    resolved = rp.resolve_runtime_provider(requested="opencode-go", model="minimax-m2.5")
+
+    assert resolved["provider"] == "opencode-go"
+    assert resolved["transport"] == "anthropic_messages"
+    assert resolved["base_url"] == "https://opencode.ai/zen/go/v1"
+
+
+def test_resolve_runtime_provider_opencode_zen_transport(monkeypatch):
+    monkeypatch.setattr(rp, "resolve_provider", lambda *a, **k: "opencode-zen")
+    monkeypatch.setattr(
+        rp,
+        "resolve_api_key_provider_credentials",
+        lambda pid: {
+            "provider": "opencode-zen",
+            "api_key": "zen-key",
+            "base_url": "https://opencode.ai/zen/v1",
+            "source": "OPENCODE_API_KEY",
+        },
+    )
+
+    resolved = rp.resolve_runtime_provider(requested="opencode-zen", model="gemini-3-pro")
+
+    assert resolved["provider"] == "opencode-zen"
+    assert resolved["transport"] == "google_generate_content"
+    assert resolved["base_url"] == "https://opencode.ai/zen/v1"
 
 
 def test_resolve_requested_provider_precedence(monkeypatch):
