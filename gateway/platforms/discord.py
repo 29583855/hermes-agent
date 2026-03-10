@@ -582,6 +582,36 @@ class DiscordAdapter(BasePlatformAdapter):
             except Exception as e:
                 logger.debug("Discord followup failed: %s", e)
 
+        @tree.command(name="thread", description="Create a new Discord thread here")
+        @discord.app_commands.describe(
+            name="Thread name",
+            message="Optional starter message",
+            auto_archive_duration="Auto-archive in minutes (60, 1440, 4320, 10080)",
+        )
+        async def slash_thread(
+            interaction: discord.Interaction,
+            name: str,
+            message: str = "",
+            auto_archive_duration: int = 1440,
+        ):
+            await interaction.response.defer(ephemeral=True)
+            await self._handle_thread_create_slash(interaction, name, message, auto_archive_duration)
+
+        @tree.command(name="channel", description="Create a new Discord channel in this server")
+        @discord.app_commands.describe(
+            name="Channel name",
+            topic="Optional channel topic",
+            nsfw="Mark the channel as NSFW",
+        )
+        async def slash_channel(
+            interaction: discord.Interaction,
+            name: str,
+            topic: str = "",
+            nsfw: bool = False,
+        ):
+            await interaction.response.defer(ephemeral=True)
+            await self._handle_channel_create_slash(interaction, name, topic, nsfw)
+
         @tree.command(name="stop", description="Stop the running Hermes agent")
         async def slash_stop(interaction: discord.Interaction):
             await interaction.response.defer(ephemeral=True)
@@ -684,6 +714,78 @@ class DiscordAdapter(BasePlatformAdapter):
                 await interaction.followup.send("Update initiated~", ephemeral=True)
             except Exception as e:
                 logger.debug("Discord followup failed: %s", e)
+
+    async def _handle_thread_create_slash(
+        self,
+        interaction: discord.Interaction,
+        name: str,
+        message: str = "",
+        auto_archive_duration: int = 1440,
+    ) -> None:
+        """Create a Discord thread natively from a slash command."""
+        from tools.discord_tool import _create_thread
+
+        result = await _create_thread({
+            "name": name,
+            "message": message,
+            "auto_archive_duration": auto_archive_duration,
+            "target": str(interaction.channel_id),
+            "reason": f"Requested by {interaction.user.display_name} via /thread",
+        })
+
+        if result.get("success"):
+            thread_id = result.get("thread_id")
+            thread_name = result.get("thread_name") or name
+            if thread_id:
+                await interaction.followup.send(
+                    f"Created thread **{thread_name}**: <#{thread_id}>",
+                    ephemeral=True,
+                )
+            else:
+                await interaction.followup.send(
+                    f"Created thread **{thread_name}**.",
+                    ephemeral=True,
+                )
+            return
+
+        error = result.get("error", "unknown error")
+        await interaction.followup.send(f"Failed to create thread: {error}", ephemeral=True)
+
+    async def _handle_channel_create_slash(
+        self,
+        interaction: discord.Interaction,
+        name: str,
+        topic: str = "",
+        nsfw: bool = False,
+    ) -> None:
+        """Create a Discord channel natively from a slash command."""
+        from tools.discord_tool import _create_channel
+
+        result = await _create_channel({
+            "name": name,
+            "topic": topic,
+            "nsfw": nsfw,
+            "target": str(interaction.channel_id),
+            "reason": f"Requested by {interaction.user.display_name} via /channel",
+        })
+
+        if result.get("success"):
+            channel_id = result.get("channel_id")
+            channel_name = result.get("channel_name") or name
+            if channel_id:
+                await interaction.followup.send(
+                    f"Created channel **#{channel_name}**: <#{channel_id}>",
+                    ephemeral=True,
+                )
+            else:
+                await interaction.followup.send(
+                    f"Created channel **#{channel_name}**.",
+                    ephemeral=True,
+                )
+            return
+
+        error = result.get("error", "unknown error")
+        await interaction.followup.send(f"Failed to create channel: {error}", ephemeral=True)
 
     def _build_slash_event(self, interaction: discord.Interaction, text: str) -> MessageEvent:
         """Build a MessageEvent from a Discord slash command interaction."""
