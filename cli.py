@@ -694,6 +694,16 @@ _BOLD = "\033[1m"
 _DIM = "\033[2m"
 _RST = "\033[0m"
 
+# Skin-aware accent for legacy _cprint lines (use skin.colors.ui_accent)
+from rich.markup import escape as _escape
+
+def _accent_hex() -> str:
+    try:
+        from hermes_cli.skin_engine import get_active_skin
+        return get_active_skin().get_color("ui_accent", "#FFBF00")
+    except Exception:
+        return "#FFBF00"
+
 def _cprint(text: str):
     """Print ANSI-colored text through prompt_toolkit's native renderer.
 
@@ -716,7 +726,14 @@ class ChatConsole:
     def __init__(self):
         from io import StringIO
         self._buffer = StringIO()
-        self._inner = Console(file=self._buffer, force_terminal=True, highlight=False)
+        # Use truecolor here because we render into an in-memory buffer (StringIO),
+        # and Rich's auto-detection can otherwise downgrade colors.
+        self._inner = Console(
+            file=self._buffer,
+            force_terminal=True,
+            color_system="truecolor",
+            highlight=False,
+        )
 
     def print(self, *args, **kwargs):
         self._buffer.seek(0)
@@ -1459,13 +1476,9 @@ class HermesCLI:
                 title_part = ""
                 if session_meta.get("title"):
                     title_part = f" \"{session_meta['title']}\""
-                _cprint(
-                    f"{_GOLD}↻ Resumed session {_BOLD}{self.session_id}{_RST}{_GOLD}{title_part} "
-                    f"({msg_count} user message{'s' if msg_count != 1 else ''}, "
-                    f"{len(restored)} total messages){_RST}"
-                )
+                ChatConsole().print(f"[bold {_accent_hex()}]↻ Resumed session[/] [bold]{_escape(self.session_id)}[/][bold {_accent_hex()}]{_escape(title_part)}[/] ({msg_count} user message{'s' if msg_count != 1 else ''}, {len(restored)} total messages)")
             else:
-                _cprint(f"{_GOLD}Session {self.session_id} found but has no messages. Starting fresh.{_RST}")
+                ChatConsole().print(f"[bold {_accent_hex()}]Session {_escape(self.session_id)} found but has no messages. Starting fresh.[/]")
             # Re-open the session (clear ended_at so it's active again)
             try:
                 self._session_db._conn.execute(
@@ -1724,6 +1737,20 @@ class HermesCLI:
         from rich.panel import Panel
         from rich.text import Text
 
+        # Skin-aware colors for the recap panel
+        try:
+            from hermes_cli.skin_engine import get_active_skin
+            _skin = get_active_skin()
+            _history_text_c = _skin.get_color("banner_text", "#FFF8DC")
+            _session_label_c = _skin.get_color("session_label", "#DAA520")
+            _session_border_c = _skin.get_color("session_border", "#8B8682")
+            _assistant_label_c = _skin.get_color("ui_ok", "#8FBC8F")
+        except Exception:
+            _history_text_c = "#FFF8DC"
+            _session_label_c = "#DAA520"
+            _session_border_c = "#8B8682"
+            _assistant_label_c = "#8FBC8F"
+
         lines = Text()
         if skipped:
             lines.append(
@@ -1733,14 +1760,14 @@ class HermesCLI:
 
         for i, (role, text) in enumerate(entries):
             if role == "user":
-                lines.append("  ● You: ", style="dim bold #DAA520")
+                lines.append("  ● You: ", style=f"dim bold {_session_label_c}")
                 # Show first line inline, indent rest
                 msg_lines = text.splitlines()
                 lines.append(msg_lines[0] + "\n", style="dim")
                 for ml in msg_lines[1:]:
                     lines.append(f"         {ml}\n", style="dim")
             else:
-                lines.append("  ◆ Hermes: ", style="dim bold #8FBC8F")
+                lines.append("  ◆ Hermes: ", style=f"dim bold {_assistant_label_c}")
                 msg_lines = text.splitlines()
                 lines.append(msg_lines[0] + "\n", style="dim")
                 for ml in msg_lines[1:]:
@@ -1750,9 +1777,10 @@ class HermesCLI:
 
         panel = Panel(
             lines,
-            title="[dim #DAA520]Previous Conversation[/]",
-            border_style="dim #8B8682",
+            title=f"[dim {_session_label_c}]Previous Conversation[/]",
+            border_style=f"dim {_session_border_c}",
             padding=(0, 1),
+            style=_history_text_c,
         )
         self.console.print(panel)
 
@@ -1962,19 +1990,29 @@ class HermesCLI:
         """Display help information with categorized commands."""
         from hermes_cli.commands import COMMANDS_BY_CATEGORY
 
-        _cprint(f"\n{_BOLD}+{'-' * 55}+{_RST}")
-        _cprint(f"{_BOLD}|{' ' * 14}(^_^)? Available Commands{' ' * 15}|{_RST}")
-        _cprint(f"{_BOLD}+{'-' * 55}+{_RST}")
+        # Skin-aware header (branding.help_header)
+        try:
+            from hermes_cli.skin_engine import get_active_help_header
+            _header = get_active_help_header("(^_^)? Available Commands")
+        except Exception:
+            _header = "(^_^)? Available Commands"
+        _header = (_header or "").strip() or "(^_^)? Available Commands"
+        inner_width = 55
+        if len(_header) > inner_width:
+            _header = _header[:inner_width]
+        _cprint(f"\n{_BOLD}+{'-' * inner_width}+{_RST}")
+        _cprint(f"{_BOLD}|{_header:^{inner_width}}|{_RST}")
+        _cprint(f"{_BOLD}+{'-' * inner_width}+{_RST}")
 
         for category, commands in COMMANDS_BY_CATEGORY.items():
             _cprint(f"\n  {_BOLD}── {category} ──{_RST}")
             for cmd, desc in commands.items():
-                _cprint(f"    {_GOLD}{cmd:<15}{_RST} {_DIM}-{_RST} {desc}")
+                ChatConsole().print(f"    [bold {_accent_hex()}]{cmd:<15}[/] [dim]-[/] {_escape(desc)}")
 
         if _skill_commands:
             _cprint(f"\n  ⚡ {_BOLD}Skill Commands{_RST} ({len(_skill_commands)} installed):")
             for cmd, info in sorted(_skill_commands.items()):
-                _cprint(f"    {_GOLD}{cmd:<22}{_RST} {_DIM}-{_RST} {info['description']}")
+                ChatConsole().print(f"    [bold {_accent_hex()}]{cmd:<22}[/] [dim]-[/] {_escape(info['description'])}")
 
         _cprint(f"\n  {_DIM}Tip: Just type your message to chat with Hermes!{_RST}")
         _cprint(f"  {_DIM}Multi-line: Alt+Enter for a new line{_RST}")
@@ -2979,26 +3017,29 @@ class HermesCLI:
 
                 # Display result in the CLI (thread-safe via patch_stdout)
                 print()
-                _cprint(f"{_GOLD}{'─' * 40}{_RST}")
+                ChatConsole().print(f"[{_accent_hex()}]{'─' * 40}[/]")
                 _cprint(f"  ✅ Background task #{task_num} complete")
                 _cprint(f"  Prompt: \"{prompt[:60]}{'...' if len(prompt) > 60 else ''}\"")
-                _cprint(f"{_GOLD}{'─' * 40}{_RST}")
+                ChatConsole().print(f"[{_accent_hex()}]{'─' * 40}[/]")
                 if response:
                     try:
                         from hermes_cli.skin_engine import get_active_skin
                         _skin = get_active_skin()
                         label = _skin.get_branding("response_label", "⚕ Hermes")
                         _resp_color = _skin.get_color("response_border", "#CD7F32")
+                        _resp_text = _skin.get_color("banner_text", "#FFF8DC")
                     except Exception:
                         label = "⚕ Hermes"
                         _resp_color = "#CD7F32"
+                        _resp_text = "#FFF8DC"
 
                     _chat_console = ChatConsole()
                     _chat_console.print(Panel(
                         response,
-                        title=f"[bold]{label} (background #{task_num})[/bold]",
+                        title=f"[{_resp_color} bold]{label} (background #{task_num})[/]",
                         title_align="left",
                         border_style=_resp_color,
+                        style=_resp_text,
                         box=rich_box.HORIZONTALS,
                         padding=(1, 2),
                     ))
@@ -3058,6 +3099,18 @@ class HermesCLI:
         else:
             print(f"  Skin set to: {new_skin}")
         print("  Note: banner colors will update on next session start.")
+
+        # In interactive TUI mode, update prompt colors immediately.
+        try:
+            if getattr(self, '_app', None) and getattr(self, '_tui_style_base', None):
+                from hermes_cli.skin_engine import get_prompt_toolkit_style_overrides
+                style_dict = dict(self._tui_style_base)
+                style_dict.update(get_prompt_toolkit_style_overrides())
+                self._app.style = PTStyle.from_dict(style_dict)
+                self._invalidate(min_interval=0.0)
+                print("  Prompt colors updated.")
+        except Exception:
+            pass
 
     def _toggle_verbose(self):
         """Cycle tool progress mode: off → new → all → verbose → off."""
@@ -3545,7 +3598,7 @@ class HermesCLI:
         # Add user message to history
         self.conversation_history.append({"role": "user", "content": message})
         
-        _cprint(f"{_GOLD}{'─' * 40}{_RST}")
+        ChatConsole().print(f"[{_accent_hex()}]{'─' * 40}[/]")
         print(flush=True)
         
         try:
@@ -3645,16 +3698,19 @@ class HermesCLI:
                     _skin = get_active_skin()
                     label = _skin.get_branding("response_label", "⚕ Hermes")
                     _resp_color = _skin.get_color("response_border", "#CD7F32")
+                    _resp_text = _skin.get_color("banner_text", "#FFF8DC")
                 except Exception:
                     label = "⚕ Hermes"
                     _resp_color = "#CD7F32"
+                    _resp_text = "#FFF8DC"
 
                 _chat_console = ChatConsole()
                 _chat_console.print(Panel(
                     response,
-                    title=f"[bold]{label}[/bold]",
+                    title=f"[{_resp_color} bold]{label}[/]",
                     title_align="left",
                     border_style=_resp_color,
+                    style=_resp_text,
                     box=rich_box.HORIZONTALS,
                     padding=(1, 2),
                 ))
@@ -3710,7 +3766,12 @@ class HermesCLI:
             print(f"Duration:       {duration_str}")
             print(f"Messages:       {msg_count} ({user_msgs} user, {tool_calls} tool calls)")
         else:
-            print("Goodbye! ⚕")
+            try:
+                from hermes_cli.skin_engine import get_active_goodbye
+                goodbye = get_active_goodbye("Goodbye! ⚕")
+            except Exception:
+                goodbye = "Goodbye! ⚕"
+            print(goodbye)
 
     def run(self):
         """Run the interactive CLI loop with persistent input at bottom."""
@@ -4022,20 +4083,59 @@ class HermesCLI:
         # or answer prompt when clarify freetext mode is active.
         cli_ref = self
 
+        def _get_skin_prompt_symbols():
+            """Return (full_prompt, arrow_suffix) from the active skin.
+
+            full_prompt is the exact branding.prompt_symbol from the skin.
+            arrow_suffix is a best-effort extraction of the trailing "arrow" token
+            (used when we prepend our own status icon like 🔐/⚠/⚕, to avoid
+            duplicating the skin's icon).
+            """
+            try:
+                from hermes_cli.skin_engine import get_active_prompt_symbol
+                sym = get_active_prompt_symbol('❯ ')
+            except Exception:
+                sym = '❯ '
+
+            sym = sym or '❯ '
+            # Normalize to exactly one trailing space (prompt_toolkit expects a
+            # trailing spacer; skin files often have inconsistent whitespace).
+            sym = sym.rstrip() + ' '
+
+            # If the symbol looks like "<icon> <arrow>", extract just the trailing
+            # arrow token for state prompts (🔐/⚠/⚕...). If the skin provides an
+            # icon-only prompt (e.g. "⚔ "), don't invent an arrow.
+            s = sym.rstrip()
+            if not s:
+                return '❯ ', '❯ '
+
+            parts = s.split()
+            candidate = parts[-1] if parts else ''
+            arrow_chars = ('❯', '>', '$', '#', '›', '»', '→')
+            has_arrow = any(ch in candidate for ch in arrow_chars)
+
+            if has_arrow:
+                arrow = candidate.rstrip() + ' '
+            else:
+                arrow = ''
+
+            return sym, arrow
+
         def get_prompt():
+            sym, arrow = _get_skin_prompt_symbols()
             if cli_ref._sudo_state:
-                return [('class:sudo-prompt', '🔐 ❯ ')]
+                return [('class:sudo-prompt', f"🔐 {arrow}")]
             if cli_ref._approval_state:
-                return [('class:prompt-working', '⚠ ❯ ')]
+                return [('class:prompt-working', f"⚠ {arrow}")]
             if cli_ref._clarify_freetext:
-                return [('class:clarify-selected', '✎ ❯ ')]
+                return [('class:clarify-selected', f"✎ {arrow}")]
             if cli_ref._clarify_state:
-                return [('class:prompt-working', '? ❯ ')]
+                return [('class:prompt-working', f"? {arrow}")]
             if cli_ref._command_running:
-                return [('class:prompt-working', f"{cli_ref._command_spinner_frame()} ❯ ")]
+                return [('class:prompt-working', f"{cli_ref._command_spinner_frame()} {arrow}")]
             if cli_ref._agent_running:
-                return [('class:prompt-working', '⚕ ❯ ')]
-            return [('class:prompt', '❯ ')]
+                return [('class:prompt-working', f"⚕ {arrow}")]
+            return [('class:prompt', sym)]
 
         # Create the input area with multiline (shift+enter), autocomplete, and paste handling
         input_area = TextArea(
@@ -4444,7 +4544,9 @@ class HermesCLI:
         )
         
         # Style for the application
-        style = PTStyle.from_dict({
+        # Keep a stable base style dict, then layer skin-driven overrides
+        # (colors.prompt, colors.input_rule, etc.) on top.
+        self._tui_style_base = {
             'input-area': '#FFF8DC',
             'placeholder': '#555555 italic',
             'prompt': '#FFF8DC',
@@ -4479,7 +4581,14 @@ class HermesCLI:
             'approval-cmd': '#AAAAAA italic',
             'approval-choice': '#AAAAAA',
             'approval-selected': '#FFD700 bold',
-        })
+        }
+        style_dict = dict(self._tui_style_base)
+        try:
+            from hermes_cli.skin_engine import get_prompt_toolkit_style_overrides
+            style_dict.update(get_prompt_toolkit_style_overrides())
+        except Exception:
+            pass
+        style = PTStyle.from_dict(style_dict)
         
         # Create the application
         app = Application(
@@ -4542,20 +4651,20 @@ class HermesCLI:
                             full_text = paste_path.read_text(encoding="utf-8")
                             line_count = full_text.count('\n') + 1
                             print()
-                            _cprint(f"{_GOLD}●{_RST} {_BOLD}[Pasted text: {line_count} lines]{_RST}")
+                            ChatConsole().print(f"[bold {_accent_hex()}]●[/] [bold]{_escape(f'[Pasted text: {line_count} lines]')}[/]")
                             user_input = full_text
                         else:
                             print()
-                            _cprint(f"{_GOLD}●{_RST} {_BOLD}{user_input}{_RST}")
+                            ChatConsole().print(f"[bold {_accent_hex()}]●[/] [bold]{_escape(user_input)}[/]")
                     else:
                         if '\n' in user_input:
                             first_line = user_input.split('\n')[0]
                             line_count = user_input.count('\n') + 1
                             print()
-                            _cprint(f"{_GOLD}●{_RST} {_BOLD}{first_line}{_RST} {_DIM}(+{line_count - 1} lines){_RST}")
+                            ChatConsole().print(f"[bold {_accent_hex()}]●[/] [bold]{_escape(first_line)}[/] [dim](+{line_count - 1} lines)[/]")
                         else:
                             print()
-                            _cprint(f"{_GOLD}●{_RST} {_BOLD}{user_input}{_RST}")
+                            ChatConsole().print(f"[bold {_accent_hex()}]●[/] [bold]{_escape(user_input)}[/]")
                     
                     # Show image attachment count
                     if submit_images:
