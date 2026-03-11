@@ -149,15 +149,16 @@ def parse_schedule(schedule: str) -> Dict[str, Any]:
 
 
 def _ensure_aware(dt: datetime) -> datetime:
-    """Make a naive datetime tz-aware using the configured timezone.
+    """Make a naive datetime tz-aware for safe cross-timezone comparison.
 
-    Handles backward compatibility: timestamps stored before timezone support
-    are naive (server-local).  We assume they were in the same timezone as
-    the current configuration so comparisons work without crashing.
+    Backward compatibility: timestamps stored before timezone support are
+    naive and represent server-local wall-clock time. Attach the server-local
+    timezone (not the configured Hermes timezone), so old data remains
+    correctly ordered even when users later set HERMES_TIMEZONE.
     """
     if dt.tzinfo is None:
-        tz = _hermes_now().tzinfo
-        return dt.replace(tzinfo=tz)
+        local_tz = datetime.now().astimezone().tzinfo
+        return dt.replace(tzinfo=local_tz)
     return dt
 
 
