@@ -153,6 +153,15 @@ class GatewayConfig:
     # Delivery settings
     always_log_local: bool = True  # Always save cron outputs to local files
     
+    # Quick commands (for /command shortcuts)
+    quick_commands: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    
+    def get(self, key: str, default: Any = None) -> Any:
+        """Allow dict-like access to config fields for backward compatibility."""
+        if hasattr(self, key):
+            return getattr(self, key)
+        return default
+    
     def get_connected_platforms(self) -> List[Platform]:
         """Return list of platforms that are enabled and configured."""
         connected = []
