@@ -648,6 +648,74 @@ class TestExecuteToolCalls:
         assert len(messages[0]["content"]) < 150_000
         assert "Truncated" in messages[0]["content"]
 
+    def test_doom_loop_stops_third_identical_call(self, agent):
+        t1 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c1")
+        t2 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c2")
+        t3 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c3")
+        mock_msg = _mock_assistant_msg(content="", tool_calls=[t1, t2, t3])
+        messages = []
+
+        with patch("run_agent.handle_function_call", return_value="search result") as mock_hfc:
+            agent._execute_tool_calls(mock_msg, messages, "task-1")
+
+        assert mock_hfc.call_count == 2
+        assert len(messages) == 4
+        assert messages[2]["role"] == "tool"
+        assert "doom loop detected" in messages[2]["content"].lower()
+        assert messages[3]["role"] == "user"
+        assert "Do NOT repeat that exact tool call" in messages[3]["content"]
+
+    def test_doom_loop_continue_option_allows_execution(self, agent):
+        t1 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c1")
+        t2 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c2")
+        t3 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c3")
+        mock_msg = _mock_assistant_msg(content="", tool_calls=[t1, t2, t3])
+        messages = []
+        agent.platform = "cli"
+        agent.clarify_callback = lambda _q, _choices: "Continue anyway"
+
+        with patch("run_agent.handle_function_call", return_value="search result") as mock_hfc:
+            agent._execute_tool_calls(mock_msg, messages, "task-1")
+
+        assert mock_hfc.call_count == 3
+        assert len(messages) == 3
+        assert all(msg["role"] == "tool" for msg in messages)
+
+    def test_doom_loop_exempts_process_poll_wait_log(self, agent):
+        poll_calls = [
+            _mock_tool_call(name="process", arguments='{"action":"poll","id":"p1"}', call_id="c1"),
+            _mock_tool_call(name="process", arguments='{"action":"poll","id":"p1"}', call_id="c2"),
+            _mock_tool_call(name="process", arguments='{"action":"poll","id":"p1"}', call_id="c3"),
+            _mock_tool_call(name="process", arguments='{"action":"poll","id":"p1"}', call_id="c4"),
+        ]
+        mock_msg = _mock_assistant_msg(content="", tool_calls=poll_calls)
+        messages = []
+
+        with patch("run_agent.handle_function_call", return_value="ok") as mock_hfc:
+            agent._execute_tool_calls(mock_msg, messages, "task-1")
+
+        assert mock_hfc.call_count == 4
+        assert len(messages) == 4
+
+    def test_doom_loop_does_not_skip_unrelated_remaining_calls(self, agent):
+        t1 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c1")
+        t2 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c2")
+        t3 = _mock_tool_call(name="web_search", arguments='{"q":"same"}', call_id="c3")
+        t4 = _mock_tool_call(name="read_file", arguments='{"path":"run_agent.py"}', call_id="c4")
+        mock_msg = _mock_assistant_msg(content="", tool_calls=[t1, t2, t3, t4])
+        messages = []
+
+        with patch("run_agent.handle_function_call", return_value="ok") as mock_hfc:
+            agent._execute_tool_calls(mock_msg, messages, "task-1")
+
+        called_tools = [call.args[0] for call in mock_hfc.call_args_list]
+        assert called_tools == ["web_search", "web_search", "read_file"]
+        assert any(
+            msg["role"] == "tool" and "doom loop detected" in msg["content"].lower()
+            for msg in messages
+        )
+        assert messages[-1]["role"] == "user"
+
 
 class TestHandleMaxIterations:
     def test_returns_summary(self, agent):
@@ -713,6 +781,24 @@ class TestRunConversation:
             result = agent.run_conversation("search something")
         assert result["final_response"] == "Done searching"
         assert result["api_calls"] == 2
+
+    def test_resets_doom_loop_state_each_turn(self, agent):
+        self._setup_agent(agent)
+        agent._doom_loop_signature = ("web_search", "abc")
+        agent._doom_loop_count = 99
+        resp = _mock_response(content="Final answer", finish_reason="stop")
+        agent.client.chat.completions.create.return_value = resp
+
+        with (
+            patch.object(agent, "_persist_session"),
+            patch.object(agent, "_save_trajectory"),
+            patch.object(agent, "_cleanup_task_resources"),
+        ):
+            result = agent.run_conversation("hello")
+
+        assert result["completed"] is True
+        assert agent._doom_loop_signature is None
+        assert agent._doom_loop_count == 0
 
     def test_interrupt_breaks_loop(self, agent):
         self._setup_agent(agent)
